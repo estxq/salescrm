@@ -737,6 +737,17 @@ app.post('/api/leads/import', callerOnly, async (req, res) => {
 // ---------- Contacts ----------
 // A remark is a note someone wrote on a meeting. Older remarks were saved without a marker, so anything logged as a
 // note that isn't one of the system's own ("deleted the meeting", "set deal value") counts as one.
+// Who wrote an activity: what was recorded with it, else looked up by name among the team's members (older remarks).
+async function authorResolver() {
+  const members = await teamMembers(currentTeamId());
+  return (a) => {
+    const byMeta = a.meta?.role ? { by_role: a.meta.role, by_id: a.meta.author_id ?? null } : null;
+    if (byMeta) return byMeta;
+    const m = members.find((x) => x.name === a.made_by);
+    return { by_role: m?.role || null, by_id: m?.role === 'agent' ? m.id : null };
+  };
+}
+
 const isRemark = (a) => a.type === 'note' && (a.meta?.remark || !/ deleted the meeting\.$| set deal value to /.test(a.summary || ''));
 
 app.get('/api/contacts', async (req, res) => {
@@ -749,10 +760,11 @@ app.get('/api/contacts', async (req, res) => {
   const visibleDeals = await dealsVisibleTo(req, await listDeals());
   const agents = await roster();
   const remarks = new Map();
+  const authorOf = await authorResolver();
   for (const a of await listActivities()) {
     if (a.contact_id == null || !isRemark(a)) continue;
     if (!remarks.has(a.contact_id)) remarks.set(a.contact_id, []);
-    remarks.get(a.contact_id).push({ text: a.summary, by: a.made_by, at: a.at });
+    remarks.get(a.contact_id).push({ text: a.summary, by: a.made_by, at: a.at, ...authorOf(a) });
   }
   const out = [];
   for (const c of contacts) {
@@ -962,10 +974,11 @@ app.get('/api/deals/:id', async (req, res) => {
   if (!deal) return res.status(404).json({ error: 'not found' });
   const [withAtt] = await withAttendance([deal]);
   const [named] = await withAgentNames([withAtt]);
+  const authorOf = await authorResolver();
   res.json({
     ...named,
     contact: await getContact(deal.contact_id),
-    activities: await listActivities({ deal_id: deal.id }),
+    activities: (await listActivities({ deal_id: deal.id })).map((a) => ({ ...a, ...authorOf(a) })),
   });
 });
 
@@ -1322,7 +1335,8 @@ app.post('/api/deals/:id/note', async (req, res) => {
   const note = String(req.body?.note || '').trim().slice(0, 1000);
   if (!note) return res.status(400).json({ error: 'Write something first.' });
   req.body.note = note;
-  const deal = await addNote(req.params.id, req.body || {});
+  // Who wrote it is recorded with the remark: their role, and which Agent if they are one.
+  const deal = await addNote(req.params.id, { ...req.body, role: req.user.role, author_id: req.user.id });
   if (!deal) return res.status(404).json({ error: 'not found' });
   if (req.body?.note) await notifyRemark(deal, req.body.note, req.body.changed_by);
   res.json(deal);

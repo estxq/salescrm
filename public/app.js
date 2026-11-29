@@ -111,6 +111,14 @@ function currentUser() {
   return ME ? ME.user.name : 'someone';
 }
 
+// Who wrote a remark, as a small badge: "Caller" (grey), or "Agent" in that Agent's colour. The name always shows;
+// with several Agents it is what tells them apart.
+function authorBadge(name, role, agentId) {
+  if (role === 'agent') return `<span class="r-badge r-agent" style="--c:${agentColor(agentId)}"><i></i>${escapeHtml(name)} · Agent</span>`;
+  if (role === 'caller') return `<span class="r-badge r-caller">${escapeHtml(name)} · Caller</span>`;
+  return `<span class="r-badge">${escapeHtml(name)}</span>`;
+}
+
 // ---------- Agents ----------
 // A team can have several Agents. Each has their own colour here, so a Caller can tell whose meeting is
 // whose on the calendar and in the lists.
@@ -1330,7 +1338,7 @@ async function openDealModal(id, opts = {}) {
     ${
       dealRemarks.length
         ? `<div class="c-remarks"><div class="c-label">Remarks</div>${dealRemarks
-            .map((r) => `<div class="c-remark"><span class="c-label">${escapeHtml(r.made_by)} · ${fmtWhen(r.at)}</span> ${escapeHtml(r.summary)}</div>`)
+            .map((r) => `<div class="c-remark">${authorBadge(r.made_by, r.by_role, r.by_id)} <span class="c-label">${fmtWhen(r.at)}</span> ${escapeHtml(r.summary)}</div>`)
             .join('')}</div>`
         : ''
     }
@@ -1579,7 +1587,7 @@ async function renderContactsTab(q) {
       ${
         (c.remarks || []).length
           ? `<div class="c-remarks">${c.remarks
-              .map((r) => `<div class="c-remark"><span class="c-label">${escapeHtml(r.by)} · ${fmtWhen(r.at)}</span> ${escapeHtml(r.text)}</div>`)
+              .map((r) => `<div class="c-remark">${authorBadge(r.by, r.by_role, r.by_id)} <span class="c-label">${fmtWhen(r.at)}</span> ${escapeHtml(r.text)}</div>`)
               .join('')}</div>`
           : ''
       }

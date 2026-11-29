@@ -1096,3 +1096,8 @@ main { max-width: 1200px; width: 100%; margin: 0 auto; padding: 20px 24px; }
 .n-reset-code code { font-size: 22px; font-weight: 700; letter-spacing: 0.12em; color: var(--text); }
 .n-copy { font: inherit; font-size: 12px; padding: 4px 12px; border-radius: 999px; border: 1px solid var(--border); background: #fff; cursor: pointer; }
 .am-pw-confirm { background: var(--accent) !important; border-color: var(--accent) !important; color: #fff !important; }
+
+/* Who wrote a remark: Caller (grey) or Agent (in that Agent's colour) */
+.r-badge { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: #eef0f3; color: #4b5563; }
+.r-badge.r-agent { background: color-mix(in srgb, var(--c) 14%, #fff); color: var(--c); }
+.r-badge.r-agent i { width: 7px; height: 7px; border-radius: 50%; background: var(--c); }

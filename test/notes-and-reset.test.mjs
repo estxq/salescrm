@@ -41,6 +41,12 @@ chk("...it shows on the Caller's contact with the Agent's name", (await C('/api/
 chk('...the Caller is told', (await C('/api/notifications')).j.some((n) => n.type === 'remark' && /Yvonne left a remark/.test(n.message)));
 chk("another Agent can't write on it", (await R(`/api/deals/${deal.id}/note`, 'POST', { note: 'sneaky' })).s === 404);
 chk('an empty remark is refused', (await Y(`/api/deals/${deal.id}/note`, 'POST', { note: '   ' })).s === 400);
+// ---- who wrote each remark: role, and which Agent
+const rem = (await C('/api/contacts')).j.find((c) => c.id === yc[0].id).remarks;
+const byAgent = rem.find((x) => x.by === 'Yvonne'), byCaller = rem.find((x) => x.by === 'Cal');
+chk("a remark carries its author's role and Agent id", byAgent.by_role === 'agent' && byAgent.by_id === yid && byCaller.by_role === 'caller', JSON.stringify(rem));
+const acts = (await Y(`/api/deals/${deal.id}`)).j.activities.filter((a) => a.meta?.remark);
+chk('...also in the meeting window data', acts.some((a) => a.by_role === 'agent' && a.by_id === yid) && acts.some((a) => a.by_role === 'caller'));
 // ---- editing notes
 r = await C(`/api/contacts/${yc[0].id}`, 'PATCH', { notes: 'Updated: now prefers mornings' });
 chk('the Caller can edit notes later and the Agent sees the new text', r.s === 200 && (await Y('/api/contacts')).j[0].notes === 'Updated: now prefers mornings');
