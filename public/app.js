@@ -1408,15 +1408,11 @@ async function openDealModal(id, opts = {}) {
     }`
     }
 
-    ${
-      isAgent
-        ? ''
-        : `<div class="section-head"><h2>Remarks</h2></div>
+    <div class="section-head"><h2>Remarks</h2><span class="hint">${isAgent ? 'Visible to the Caller' : 'Visible to the Agent'}</span></div>
     <div class="mactions">
-      <input id="m-remark" placeholder="Write a remark…" style="flex:1" />
+      <input id="m-remark" placeholder="Write a remark…" maxlength="1000" style="flex:1" />
       <button id="m-add-remark">Save remark</button>
-    </div>`
-    }
+    </div>
 
     ${
       !isAgent || !(deal.stage === 'meeting_booked' || deal.reschedule_requested)
@@ -1475,6 +1471,7 @@ async function openDealModal(id, opts = {}) {
         body: JSON.stringify({ note, changed_by: currentUser() }),
       });
       openDealModal(id);
+      showToast('Remark saved');
     }));
   }
 

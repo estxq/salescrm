@@ -1317,7 +1317,11 @@ app.post('/api/deals/:id/value', async (req, res) => {
 });
 
 
+// Either role can leave a remark on a meeting (an Agent only on their own, see the gate above); the other side is told.
 app.post('/api/deals/:id/note', async (req, res) => {
+  const note = String(req.body?.note || '').trim().slice(0, 1000);
+  if (!note) return res.status(400).json({ error: 'Write something first.' });
+  req.body.note = note;
   const deal = await addNote(req.params.id, req.body || {});
   if (!deal) return res.status(404).json({ error: 'not found' });
   if (req.body?.note) await notifyRemark(deal, req.body.note, req.body.changed_by);

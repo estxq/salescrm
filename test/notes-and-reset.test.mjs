@@ -34,6 +34,13 @@ chk('...and in the meeting window data (activities marked as remarks)', dd.activ
 await C(`/api/deals/${deal.id}/meeting`, 'DELETE', { changed_by: 'x' });
 const yc3 = (await Y('/api/contacts')).j[0];
 chk('"deleted the meeting" is not shown as a remark', yc3.remarks.every((x) => !/deleted the meeting/.test(x.text)), JSON.stringify(yc3.remarks));
+// ---- the Agent can leave a remark too, and the Caller sees it
+r = await Y(`/api/deals/${deal.id}/note`, 'POST', { note: 'Client confirmed by phone, joining from office', changed_by: 'x' });
+chk('an Agent can leave a remark on their own meeting', r.s === 200, JSON.stringify(r));
+chk("...it shows on the Caller's contact with the Agent's name", (await C('/api/contacts')).j.find((c) => c.id === yc[0].id).remarks.some((x) => x.by === 'Yvonne' && /confirmed by phone/.test(x.text)));
+chk('...the Caller is told', (await C('/api/notifications')).j.some((n) => n.type === 'remark' && /Yvonne left a remark/.test(n.message)));
+chk("another Agent can't write on it", (await R(`/api/deals/${deal.id}/note`, 'POST', { note: 'sneaky' })).s === 404);
+chk('an empty remark is refused', (await Y(`/api/deals/${deal.id}/note`, 'POST', { note: '   ' })).s === 400);
 // ---- editing notes
 r = await C(`/api/contacts/${yc[0].id}`, 'PATCH', { notes: 'Updated: now prefers mornings' });
 chk('the Caller can edit notes later and the Agent sees the new text', r.s === 200 && (await Y('/api/contacts')).j[0].notes === 'Updated: now prefers mornings');
