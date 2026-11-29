@@ -1101,3 +1101,9 @@ main { max-width: 1200px; width: 100%; margin: 0 auto; padding: 20px 24px; }
 .r-badge { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: #eef0f3; color: #4b5563; }
 .r-badge.r-agent { background: color-mix(in srgb, var(--c) 14%, #fff); color: var(--c); }
 .r-badge.r-agent i { width: 7px; height: 7px; border-radius: 50%; background: var(--c); }
+
+/* A long list of remarks scrolls inside its own box instead of stretching the window or the card */
+.c-remarks { max-height: 170px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #c3c9d4 transparent; }
+.c-remarks::-webkit-scrollbar { width: 6px; }
+.c-remarks::-webkit-scrollbar-thumb { background: #c3c9d4; border-radius: 999px; }
+.c-remark { flex: none; }
