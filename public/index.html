@@ -39,7 +39,7 @@
         <label class="auth-role"><input type="radio" name="role" value="caller" /> <span><strong>Caller</strong><small>Adds contacts, schedules meetings</small></span></label>
         <label class="auth-role"><input type="radio" name="role" value="agent" /> <span><strong>Agent</strong><small>Attends meetings, tracks results</small></span></label>
       </fieldset>
-      <label data-auth-field="email">Email <input id="auth-email" name="email" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" /></label>
+      <label data-auth-field="email"><span id="auth-email-label">Email</span> <input id="auth-email" name="email" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" /></label>
       <label data-auth-field="password">Password <input id="auth-password" name="password" type="password" autocomplete="current-password" /></label>
       <div data-auth-field="login-forgot" class="auth-forgot-link"><button type="button" id="auth-forgot-open">Forgot password?</button></div>
       <label data-auth-field="reset_code"><span id="auth-code-label">Code from your teammate</span> <input name="reset_code" placeholder="123 456" inputmode="numeric" autocomplete="one-time-code" /></label>

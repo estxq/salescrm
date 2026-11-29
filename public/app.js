@@ -2033,7 +2033,7 @@ const FORGOT_PHASES = {
     blurb: () =>
       EMAIL_RESET
         ? "Enter the email you signed up with and click Send code. We'll email you a 6-digit code."
-        : "Enter your email and click Send code. Then ask a teammate to open their bell, find the code, and send it to you. (There's no email: the code appears in your team's notifications.)",
+        : "Type the email you log in with. It's only used to find your account — no email is sent to you. Click Send code, then ask a teammate to open their bell, find the code, and send it to you.",
     submit: 'Send code',
     fields: ['email'],
   },
@@ -2054,6 +2054,8 @@ function renderForgotPhase() {
     el.hidden = !cfg.fields.includes(el.dataset.authField);
   });
   $('#auth-code-label').textContent = EMAIL_RESET ? 'Code from your email' : 'Code from your teammate';
+  // The email only identifies the account; without email sending, nothing is sent to it.
+  $('#auth-email-label').textContent = EMAIL_RESET ? 'Your login email' : 'Your login email (so we know which account)';
   $('#auth-blurb').textContent = cfg.blurb();
   $('#auth-submit').textContent = cfg.submit;
   $('#auth-error').hidden = true;
@@ -2070,6 +2072,7 @@ function setAuthMode(mode) {
     return;
   }
   const cfg = AUTH_MODES[mode];
+  $('#auth-email-label').textContent = 'Email';
   $$('.auth-tab').forEach((t) => t.classList.toggle('active', t.dataset.authMode === mode));
   const fields = teamlessUser ? cfg.fields.filter((f) => !['email', 'password', 'login-forgot'].includes(f)) : cfg.fields;
   $$('#auth-form [data-auth-field]').forEach((el) => {
