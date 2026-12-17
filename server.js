@@ -32,8 +32,10 @@ import {
   teamMembers,
   removeCallerFromTeam,
   changePassword,
+  accountFromSession,
 } from './lib/accounts.js';
-import { startSession, endSession, sessionAccountId, setOAuthState, takeOAuthState } from './lib/session.js';
+import { startSession, endSession, setOAuthState, takeOAuthState } from './lib/session.js';
+import { hit, clientIp } from './lib/ratelimit.js';
 import { withTeam, withAgent, currentTeamId } from './lib/context.js';
 import crypto from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -93,8 +95,70 @@ import { emailConfigured, sendEmail, resetCodeEmail } from './lib/mail.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
-app.use(express.json());
+app.disable('x-powered-by');
+
+// ---------- Browser-side protections ----------
+// The Content-Security-Policy is the safety net under the page's own escaping: even if some text someone typed
+// (a contact's name, a Zoom meeting title, a calendar invite) ever slipped into the page unescaped, the browser
+// would refuse to run it as a script, load anything from another site, or let another site frame this one.
+// (Styles may be inline: the page colours things per Agent with style="…".)
+const CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data:",
+  "connect-src 'self'",
+  "font-src 'self'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join('; ');
+app.use((req, res, next) => {
+  res.set({
+    'Content-Security-Policy': CSP,
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'strict-origin-when-cross-origin',
+    'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
+  });
+  if (req.secure || req.headers['x-forwarded-proto'] === 'https') res.set('Strict-Transport-Security', 'max-age=31536000');
+  // Nothing under /api or /auth is ever worth keeping in a browser or proxy cache: it is all someone's private data.
+  if (req.path.startsWith('/api/') || req.path.startsWith('/auth/')) res.set('Cache-Control', 'no-store');
+  next();
+});
+
+// A request that changes something must come from this site's own page. The session cookie is already SameSite=Lax
+// (so other sites' forms can't carry it), and the API only reads JSON; this is a third lock on the same door: a
+// browser says where a request came from (Origin / Sec-Fetch-Site), and anything not from here is refused.
+// Requests with neither header (curl, server-to-server) aren't browsers and carry no browser cookies to abuse.
+app.use((req, res, next) => {
+  if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return next();
+  const site = req.headers['sec-fetch-site'];
+  const origin = req.headers.origin;
+  let bad = Boolean(site) && site !== 'same-origin' && site !== 'none';
+  if (!bad && origin) {
+    try {
+      bad = new URL(origin).host !== req.headers.host;
+    } catch {
+      bad = true;
+    }
+  }
+  if (bad) return res.status(403).json({ error: 'Request blocked: it did not come from this site.' });
+  next();
+});
+
+app.use(express.json({ limit: '100kb' }));
 app.use(express.static(path.join(__dirname, 'public')));
+
+// Throttle by network address: a cap on how fast one place can try logins, sign-ups, reset codes and invite codes.
+// (Per-account limits sit next to the password checks in lib/accounts.js; these stop one address spraying many accounts.)
+const ipLimit = (name, limit, windowSec) => async (req, res, next) => {
+  const r = await hit([name, clientIp(req)], { limit, windowSec });
+  if (r.ok) return next();
+  res.set('Retry-After', String(r.retryAfterSec));
+  res.status(429).json({ error: 'Too many attempts from here — wait a few minutes and try again.' });
+};
 
 // A fingerprint of the page files this server is serving. A browser tab left open across an update
 // is still running the old page; it compares this with the one it loaded with and offers a refresh.
@@ -396,17 +460,17 @@ async function bookMeeting(deal, contact, { scheduled_at, zoom_link, changed_by,
 // Public: sign up (start a team, or join one with its invite code) and log in.
 // Everything registered after the gate below needs a valid session.
 async function respondWithSession(req, res, { account, team }, status = 200) {
-  await startSession(req, res, account.id);
+  await startSession(req, res, account.id, account.session_epoch || 0);
   res.status(status).json(await sessionInfo(account, team));
 }
 
-app.post('/api/auth/signup', async (req, res) => {
+app.post('/api/auth/signup', ipLimit('signup-ip', 20, 3600), async (req, res) => {
   const body = req.body || {};
   const result = body.mode === 'join' ? await joinTeamAndAccount(body) : await createTeamAndAccount(body);
   await respondWithSession(req, res, result, 201);
 });
 
-app.post('/api/auth/login', async (req, res) => {
+app.post('/api/auth/login', ipLimit('login-ip', 60, 900), async (req, res) => {
   await respondWithSession(req, res, await login(req.body || {}));
 });
 
@@ -419,7 +483,7 @@ app.post('/api/auth/logout', (req, res) => {
 // else is in the account's team as an in-app notification, for them to relay
 // out of band. Always answers the same generic way — it never says whether the
 // email matched an account, let alone whether that account has a teammate.
-app.post('/api/auth/forgot-password', async (req, res) => {
+app.post('/api/auth/forgot-password', ipLimit('forgot-ip', 20, 3600), async (req, res) => {
   const emailOn = emailConfigured();
   const result = await requestPasswordReset(req.body?.email, { emailOn });
   // Email first: it goes straight to the person, so nobody else needs to be involved. Awaited, because on Vercel
@@ -452,7 +516,7 @@ app.post('/api/auth/forgot-password', async (req, res) => {
 app.get('/api/auth/config', (req, res) => res.json({ email_reset: emailConfigured() }));
 
 // Forgot password, step 2: the code plus a new password.
-app.post('/api/auth/reset-password', async (req, res) => {
+app.post('/api/auth/reset-password', ipLimit('reset-ip', 30, 3600), async (req, res) => {
   const result = await resetPassword(req.body || {});
   if (result.notificationId && result.account.team_id) {
     await withTeam(result.account.team_id, () => markDone(result.notificationId));
@@ -463,8 +527,7 @@ app.post('/api/auth/reset-password', async (req, res) => {
 // The logged-in account, or a 401. These account routes sit above the gate
 // because they must also work for someone who's between teams.
 async function sessionAccount(req, res) {
-  const accountId = await sessionAccountId(req, res);
-  const account = accountId && (await getAccount(accountId));
+  const account = await accountFromSession(req, res);
   if (!account) throw new AuthError('not_logged_in', 401);
   return account;
 }
@@ -475,7 +538,7 @@ app.get('/api/auth/me', async (req, res) => {
 });
 
 // Someone with a login but no team (they just left one) starts or joins one.
-app.post('/api/auth/team', async (req, res) => {
+app.post('/api/auth/team', ipLimit('team-ip', 30, 3600), async (req, res) => {
   const account = await sessionAccount(req, res);
   const body = req.body || {};
   const { account: seated, team } =
@@ -517,7 +580,9 @@ app.post('/api/auth/leave', async (req, res) => {
 // Change your own password (asks for the current one).
 app.post('/api/auth/change-password', async (req, res) => {
   const account = await sessionAccount(req, res);
-  await changePassword(account, req.body?.current_password, req.body?.new_password);
+  const updated = await changePassword(account, req.body?.current_password, req.body?.new_password);
+  // Every other browser that was signed in is now signed out; this one stays in with a fresh cookie.
+  await startSession(req, res, updated.id, updated.session_epoch || 0);
   res.json({ ok: true });
 });
 
@@ -545,8 +610,14 @@ app.delete('/api/auth/account', async (req, res) => {
 // in vercel.json). Protected by CRON_SECRET so randoms can't spam it. It has
 // no user behind it, so it runs the check for every team in turn.
 app.get('/api/cron/reminders', async (req, res) => {
-  if (process.env.CRON_SECRET && req.headers.authorization !== `Bearer ${process.env.CRON_SECRET}`) {
-    return res.status(401).json({ error: 'unauthorized' });
+  if (process.env.CRON_SECRET) {
+    const given = Buffer.from(String(req.headers.authorization || ''));
+    const wanted = Buffer.from(`Bearer ${process.env.CRON_SECRET}`);
+    if (given.length !== wanted.length || !crypto.timingSafeEqual(given, wanted)) return res.status(401).json({ error: 'unauthorized' });
+  } else if (!(await hit(['cron-open'], { limit: 1, windowSec: 60 })).ok) {
+    // No CRON_SECRET is set, so anyone can reach this address. It is harmless to run (it only raises each reminder once)
+    // but it does call Zoom for every team, so at least don't let it be hammered. Set CRON_SECRET to close it fully.
+    return res.status(429).json({ error: 'slow down' });
   }
   await checkAllTeamsReminders();
   res.json({ ok: true });
@@ -570,8 +641,7 @@ async function checkAllTeamsReminders() {
 // request "inside" the caller's team, which is what keeps one team's contacts,
 // deals and Zoom link invisible to another.
 app.use(async (req, res, next) => {
-  const accountId = await sessionAccountId(req, res);
-  const account = accountId && (await getAccount(accountId));
+  const account = await accountFromSession(req, res);
   if (!account) {
     if (req.path.startsWith('/api/')) return res.status(401).json({ error: 'not_logged_in' });
     return res.redirect('/');
@@ -587,8 +657,37 @@ app.use(async (req, res, next) => {
     for (const key of ['changed_by', 'requested_by', 'made_by', 'deleted_by', 'created_by']) {
       if (key in req.body) req.body[key] = account.name;
     }
+    const problem = cleanTextFields(req.body);
+    if (problem) return res.status(400).json({ error: problem });
   }
   withTeam(account.team_id, () => withAgent(account.role === 'agent' ? account.id : null, next));
+});
+
+// Text the browser sends gets stored and shown to teammates, so it must really be text, and a sensible size: an
+// object or list where a name should be (which would break every page that lists contacts), or a megabyte of notes,
+// is refused. A Zoom link must be an https address with nothing in it that could break out of the page.
+const TEXT_FIELDS = { name: 200, phone: 40, email: 200, company: 200, notes: 2000, note: 1000, remark: 1000, topic: 300, zoom_link: 500, outcome: 40, stage: 40, scheduled_at: 40, scheduled_local: 40, status: 20, kind: 20 };
+function cleanTextFields(body) {
+  for (const [key, max] of Object.entries(TEXT_FIELDS)) {
+    if (!(key in body) || body[key] == null) continue;
+    if (typeof body[key] === 'number') body[key] = String(body[key]);
+    if (typeof body[key] !== 'string') return `"${key}" must be text.`;
+    body[key] = body[key].replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').slice(0, max);
+  }
+  if (typeof body.zoom_link === 'string') {
+    body.zoom_link = body.zoom_link.trim();
+    if (body.zoom_link && !/^https:\/\/[^\s"'<>`\\]+$/i.test(body.zoom_link)) {
+      return 'That Zoom link does not look right — it should start with https:// and have no spaces.';
+    }
+  }
+  return null;
+}
+
+// A Zoom meeting id is just digits. Anything else in that place in the address could steer a request meant for one
+// meeting at a different part of the Zoom account, so it never gets near Zoom.
+app.param('meetingId', (req, res, next, value) => {
+  if (!/^\d{1,15}$/.test(value)) return res.status(400).json({ error: 'That is not a Zoom meeting id.' });
+  next();
 });
 
 // Server-side role check for the routes each role's page is built around, so
@@ -713,7 +812,7 @@ app.post('/api/team/members/:id/remove', agentOnly, async (req, res) => {
   res.json(await sessionInfo(await getAccount(req.user.id), await getTeam(req.user.team_id)));
 });
 
-app.get('/api/leads', async (req, res) => res.json(await fetchLeads()));
+app.get('/api/leads', callerOnly, async (req, res) => res.json(await fetchLeads()));
 
 app.post('/api/leads/import', callerOnly, async (req, res) => {
   const created_by = req.body?.created_by || 'caller';
@@ -1688,6 +1787,8 @@ app.post('/api/google/disconnect', agentOnly, async (req, res) => {
 app.use((err, req, res, next) => {
   if (res.headersSent) return next(err);
   if (err instanceof AuthError) return res.status(err.status).json({ error: err.message }); // expected: wrong password, full team...
+  if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'That request could not be read.' });
+  if (err.type === 'entity.too.large') return res.status(413).json({ error: 'That is too much to send at once.' });
   console.error('[unhandled]', err);
   res.status(500).json({ error: err.message || 'Internal server error' });
 });

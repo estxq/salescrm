@@ -395,3 +395,42 @@ Meetings booked *before* this fix by a Caller on a non-Singapore device were
 stored 2 hours early (for UTC+10). Fix them by having the Caller use
 Meetings → Reschedule and re-enter the right time; that also moves the real
 Zoom meeting.
+
+## Security
+
+What the app does to keep a team's data safe, and what to set on the host.
+
+**In the page.** Everything typed by a person or sent by another service (a contact's name, notes, a Zoom meeting's
+title, a Google Calendar event, a link) is treated as text and escaped before it is shown; a link only becomes
+clickable if it is an `https:`/`http:` address. A `Content-Security-Policy` backs that up: scripts may only come from
+this site, nothing can be framed by another site, and no other site can be contacted from the page. A Zoom link typed
+into a booking must be an `https://` address with no spaces or quotes, or the server refuses it.
+
+**Sign-in.**
+- Passwords are stored as salted scrypt hashes, 8–200 characters.
+- Wrong passwords are limited three ways: 5 in a row locks the account for 15 minutes; a second, *atomic* counter
+  (10 tries per 15 minutes per email) stops a burst of simultaneous guesses getting past that lock; and each network
+  address is limited too (logins, sign-ups, reset codes and invite-code tries). The same limits cover "change password"
+  and "delete my account".
+- A password reset code works for 15 minutes with 6 guesses per code, and 10 guesses in total per hour however many
+  codes are requested, with at most 5 codes an hour per account.
+- Changing or resetting a password signs out every other browser (the session cookie carries a `session_epoch` that
+  must match the account's). Cookies from before this existed keep working until the password is next changed.
+
+**Requests.** Anything that changes data must come from the site's own page (`Origin` / `Sec-Fetch-Site` are checked,
+on top of the `SameSite=Lax` cookie). Text fields must really be text, of a sensible length. A Zoom meeting id in an
+address must be digits only (otherwise it could aim a call at a different part of the Zoom account). API answers are
+never cached. Agents only see their own contacts, meetings, notifications and numbers, and only Callers can read the
+leads sheet.
+
+**Set these on Vercel** (Settings → Environment Variables):
+- `CRON_SECRET` — **important.** Without it, anyone who knows the address can trigger the reminders job (it is rate
+  limited to once a minute, but should be locked). Any long random string; Vercel Cron then sends it automatically.
+- `SESSION_SECRET` — a long random string. Without it a signing secret is generated and kept in the same database as
+  the data; setting it keeps the signing key out of the database. (Changing it signs everyone out once.)
+- `ZOOM_CRED_KEY` — a long random string, so teams' own Zoom app secrets are encrypted with a key that isn't stored next
+  to them. Keep it stable: changing it means teams must re-enter their Secret.
+
+Tests: `test/security.test.mjs` (run from a copy with an empty `data/`, like the others) tries each attack above and
+checks it fails.
+

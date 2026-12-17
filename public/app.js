@@ -416,7 +416,7 @@ function renderZoomStatus() {
     return;
   }
   if (ZOOM_STATUS.connected) {
-    el.innerHTML = `<span class="zoom-pill zoom-on">${ZOOM_STATUS.email || 'Zoom connected'}</span>${
+    el.innerHTML = `<span class="zoom-pill zoom-on">${escapeHtml(ZOOM_STATUS.email || 'Zoom connected')}</span>${
       canManage ? '<button id="zoom-disconnect" class="zoom-disconnect">Disconnect</button>' : ''
     }`;
     if (canManage) {
@@ -604,6 +604,19 @@ function escapeHtml(text) {
   return String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
+// Anything someone typed, or another service sent (a contact's name, a Zoom meeting's title, a calendar event, a
+// link) is TEXT, never page markup: it goes through escapeHtml before it is placed in the page, and a link only
+// ever becomes clickable if it is an ordinary web address — not "javascript:…" or similar.
+function safeUrl(url) {
+  try {
+    const u = new URL(String(url ?? ''));
+    return u.protocol === 'https:' || u.protocol === 'http:' ? u.href : '#';
+  } catch {
+    return '#';
+  }
+}
+const linkHref = (url) => escapeHtml(safeUrl(url));
+
 // Caller's Summary: what Arron has asked to move and why. Deal meetings open
 // the deal to pick a new time; Zoom-only ones live in the Meetings tab.
 async function renderRequestsCard() {
@@ -670,11 +683,11 @@ function sameDay(a, b) {
 // thing to do with them, so a click just opens the link instead.
 function openCalendarMeeting(meeting) {
   if (meeting.source === 'google') {
-    if (meeting.external_url) window.open(meeting.external_url, '_blank', 'noopener');
+    if (meeting.external_url) window.open(safeUrl(meeting.external_url), '_blank', 'noopener');
     return;
   }
   if (meeting.source === 'zoom') {
-    if (meeting.zoom_link) window.open(meeting.zoom_link, '_blank', 'noopener');
+    if (meeting.zoom_link) window.open(safeUrl(meeting.zoom_link), '_blank', 'noopener');
   } else {
     openDealModal(meeting.deal_id || meeting.id); // earlier meetings open their deal
   }
@@ -706,9 +719,9 @@ async function renderCalendarUpcoming() {
         return `
         <div class="upcoming-item" data-idx="${upcoming.indexOf(m)}">
           <span class="u-when">${fmtTime(m.scheduled_at)}</span>
-          <span class="u-name">${name}</span>
+          <span class="u-name">${escapeHtml(name)}</span>
           ${waLink ? `<a href="${waLink}" target="_blank" rel="noopener" class="u-whatsapp">${sendLabel()}</a>` : ''}
-          ${m.zoom_link ? `<a href="${m.zoom_link}" target="_blank" rel="noopener" class="u-join">Join</a>` : ''}
+          ${m.zoom_link ? `<a href="${linkHref(m.zoom_link)}" target="_blank" rel="noopener" class="u-join">Join</a>` : ''}
         </div>`;
       })
       .join('');
@@ -841,7 +854,7 @@ function avatarColor(name) {
 }
 
 function avatarHtml(name) {
-  return `<span class="avatar" style="background:${avatarColor(name || '')}" title="${name || 'Unassigned'}">${initials(name)}</span>`;
+  return `<span class="avatar" style="background:${avatarColor(name || '')}" title="${escapeHtml(name || 'Unassigned')}">${escapeHtml(initials(name))}</span>`;
 }
 
 function fmtDateOnly(iso) {
@@ -979,12 +992,12 @@ async function renderMeetingsTab() {
           : '';
       return `
       <div class="meetings-row${isPast ? ' is-past' : ''}" data-id="${d.id}" ${isHistory ? `data-deal-id="${d.deal_id}"` : ''} ${isZoomOnly ? 'data-zoom-only="1"' : ''}>
-        <div class="mt-name">${name}${agentChip}${flags ? `<div class="mt-flags">${flags}</div>` : ''}</div>
+        <div class="mt-name">${escapeHtml(name)}${agentChip}${flags ? `<div class="mt-flags">${flags}</div>` : ''}</div>
         <div class="mt-join">${
           isHistory
             ? ''
             : d.zoom_link
-            ? `<a href="${d.zoom_link}" target="_blank" rel="noopener" class="join-btn">Join</a>`
+            ? `<a href="${linkHref(d.zoom_link)}" target="_blank" rel="noopener" class="join-btn">Join</a>`
             : '<span class="join-btn join-disabled">Join</span>'
         }</div>
         <div class="mt-date"><div>${fmtDateOnly(d.scheduled_at)}</div><div class="mt-time">${fmtTime(d.scheduled_at)}</div></div>
@@ -1251,8 +1264,8 @@ async function renderPipelineTab() {
   const next = await api('/api/deals/next');
   const nextCard = $('#next-card');
   nextCard.innerHTML = next
-    ? `<strong>Next up:</strong> ${next.contact?.name || ''} — ${fmtWhen(next.scheduled_at)}<br/>${
-        next.zoom_link ? `Zoom: ${next.zoom_link}` : ''
+    ? `<strong>Next up:</strong> ${escapeHtml(next.contact?.name || '')} — ${fmtWhen(next.scheduled_at)}<br/>${
+        next.zoom_link ? `Zoom: ${escapeHtml(next.zoom_link)}` : ''
       }`
     : 'No upcoming scheduled meetings.';
 
@@ -1292,7 +1305,7 @@ function dealCard(deal) {
   card.draggable = true;
   card.dataset.id = deal.id;
   card.innerHTML = `
-    <div class="dname">${deal.contact?.name || 'unknown'}</div>
+    <div class="dname">${escapeHtml(deal.contact?.name || 'unknown')}</div>
     <div class="dwhen">${deal.stage === 'meeting_booked' ? fmtWhen(deal.scheduled_at) : ''}</div>
     ${deal.reschedule_requested ? '<div class="badge-warning">Reschedule requested</div>' : ''}
   `;
@@ -1332,8 +1345,8 @@ async function openDealModal(id, opts = {}) {
   );
 
   const body = `
-    <h2>${contact.name || ''}</h2>
-    <div class="mnotes">${contact.phone || ''} ${contact.email ? '· ' + contact.email : ''}</div>
+    <h2>${escapeHtml(contact.name || '')}</h2>
+    <div class="mnotes">${escapeHtml(contact.phone || '')} ${contact.email ? '· ' + escapeHtml(contact.email) : ''}</div>
     ${contact.notes ? `<div class="mnotes c-notes"><span class="c-label">Notes</span> ${escapeHtml(contact.notes)}</div>` : ''}
     ${
       dealRemarks.length
@@ -1342,7 +1355,7 @@ async function openDealModal(id, opts = {}) {
             .join('')}</div>`
         : ''
     }
-    ${deal.zoom_link ? `<div class="mnotes" style="margin-top:6px">Zoom link: <a href="${deal.zoom_link}" target="_blank" rel="noopener">${deal.zoom_link}</a></div>` : ''}
+    ${deal.zoom_link ? `<div class="mnotes" style="margin-top:6px">Zoom link: <a href="${linkHref(deal.zoom_link)}" target="_blank" rel="noopener">${escapeHtml(deal.zoom_link)}</a></div>` : ''}
     ${
       opts.justBooked
         ? `<div class="banner-success">Meeting saved.${
@@ -1400,7 +1413,7 @@ async function openDealModal(id, opts = {}) {
       }
       <input id="m-time" type="datetime-local" title="Singapore time" />
       <span class="hint tz-hint">Singapore time</span>
-      <input id="m-zoom" placeholder="Zoom link" value="${deal.zoom_link || ''}"${zoomConnectedFor(deal.agent_id ?? null) ? ' hidden' : ''} />
+      <input id="m-zoom" placeholder="Zoom link" value="${escapeHtml(deal.zoom_link || '')}"${zoomConnectedFor(deal.agent_id ?? null) ? ' hidden' : ''} />
       <button id="m-schedule" class="primary">${deal.stage === 'meeting_booked' ? 'Reschedule' : 'Schedule'}</button>
       ${deal.stage === 'meeting_booked' ? '<button id="m-delete-meeting" class="danger">Delete meeting</button>' : ''}
     </div>
@@ -1581,8 +1594,8 @@ async function renderContactsTab(q) {
     const card = document.createElement('div');
     card.className = 'card';
     card.innerHTML = `
-      <strong>${c.name}</strong>${c.duplicate_phone ? '<span class="dup-tag">Duplicate number</span>' : ''}
-      <div class="mnotes">${[c.phone, c.email].filter(Boolean).join(' · ') || '<em>no phone/email on file</em>'}</div>
+      <strong>${escapeHtml(c.name)}</strong>${c.duplicate_phone ? '<span class="dup-tag">Duplicate number</span>' : ''}
+      <div class="mnotes">${escapeHtml([c.phone, c.email].filter(Boolean).join(' · ')) || '<em>no phone/email on file</em>'}</div>
       ${c.notes ? `<div class="mnotes c-notes"><span class="c-label">Notes</span> ${escapeHtml(c.notes)}</div>` : ''}
       ${
         (c.remarks || []).length
@@ -1625,8 +1638,8 @@ async function renderContactsTab(q) {
       const form = document.createElement('div');
       form.className = 'inline-edit';
       form.innerHTML = `
-        <input class="ie-phone" placeholder="Phone" value="${c.phone || ''}" />
-        <input class="ie-email" placeholder="Email" value="${c.email || ''}" />
+        <input class="ie-phone" placeholder="Phone" value="${escapeHtml(c.phone || '')}" />
+        <input class="ie-email" placeholder="Email" value="${escapeHtml(c.email || '')}" />
         <input class="ie-notes" placeholder="Notes" value="${escapeHtml(c.notes || '')}" style="flex:1" />
         <button class="ie-save primary">Save</button>
         <button class="ie-cancel">Cancel</button>
@@ -1767,7 +1780,7 @@ function showPhoneWarning(existing) {
     box.hidden = true;
     return;
   }
-  box.innerHTML = `<strong>${existing.name}</strong> already has this number (${existing.phone}). <a href="#" id="cf-view-existing">View contact</a>`;
+  box.innerHTML = `<strong>${escapeHtml(existing.name)}</strong> already has this number (${escapeHtml(existing.phone)}). <a href="#" id="cf-view-existing">View contact</a>`;
   box.hidden = false;
   $('#cf-view-existing').addEventListener('click', (e) => {
     e.preventDefault();
